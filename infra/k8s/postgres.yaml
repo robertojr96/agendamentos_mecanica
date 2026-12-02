@@ -1,0 +1,234 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mecanica
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: postgres-secret
+  namespace: mecanica
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "troque-esta-senha"
+  JWT_SECRET: "troque-esta-chave-jwt-por-uma-chave-aleatoria-segura"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: mecanica
+data:
+  01-schema.sql: |
+    CREATE TABLE "Clientes" (
+      "id" SERIAL NOT NULL,
+      "nome" TEXT NOT NULL,
+      "email" TEXT NOT NULL,
+      "telefone" TEXT NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "Clientes_pkey" PRIMARY KEY ("id")
+    );
+
+    CREATE UNIQUE INDEX "Clientes_email_key" ON "Clientes"("email");
+
+    CREATE TABLE "usuarios" (
+      "id" SERIAL NOT NULL,
+      "nome" TEXT NOT NULL,
+      "email" TEXT NOT NULL,
+      "senha" TEXT NOT NULL,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "usuarios_pkey" PRIMARY KEY ("id")
+    );
+
+    CREATE UNIQUE INDEX "usuarios_email_key" ON "usuarios"("email");
+
+    CREATE TYPE "status_agendamento" AS ENUM (
+      'AGENDADO',
+      'CONFIRMADO',
+      'EM_ANDAMENTO',
+      'CONCLUIDO',
+      'CANCELADO'
+    );
+
+    CREATE TABLE "veiculos" (
+      "id" SERIAL NOT NULL,
+      "clienteId" INTEGER NOT NULL,
+      "placa" TEXT NOT NULL,
+      "marca" TEXT NOT NULL,
+      "modelo" TEXT NOT NULL,
+      "ano" INTEGER NOT NULL,
+      "cor" TEXT,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "veiculos_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "veiculos_clienteId_fkey" FOREIGN KEY ("clienteId")
+        REFERENCES "Clientes"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+    );
+    CREATE UNIQUE INDEX "veiculos_placa_key" ON "veiculos"("placa");
+    CREATE INDEX "veiculos_clienteId_idx" ON "veiculos"("clienteId");
+
+    CREATE TABLE "agendamentos" (
+      "id" SERIAL NOT NULL,
+      "clienteId" INTEGER NOT NULL,
+      "veiculoId" INTEGER NOT NULL,
+      "dataHora" TIMESTAMP(3) NOT NULL,
+      "servico" TEXT NOT NULL,
+      "status" "status_agendamento" NOT NULL DEFAULT 'AGENDADO',
+      "observacoes" TEXT,
+      "valor" DECIMAL(10,2),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "agendamentos_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "agendamentos_clienteId_fkey" FOREIGN KEY ("clienteId")
+        REFERENCES "Clientes"("id") ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT "agendamentos_veiculoId_fkey" FOREIGN KEY ("veiculoId")
+        REFERENCES "veiculos"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+    );
+    CREATE INDEX "agendamentos_dataHora_idx" ON "agendamentos"("dataHora");
+    CREATE INDEX "agendamentos_status_dataHora_idx" ON "agendamentos"("status", "dataHora");
+
+    CREATE TABLE "atendimentos" (
+      "id" SERIAL NOT NULL,
+      "agendamentoId" INTEGER NOT NULL,
+      "concluidoEm" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "observacoes" TEXT,
+      "valor" DECIMAL(10,2),
+      CONSTRAINT "atendimentos_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "atendimentos_agendamentoId_fkey" FOREIGN KEY ("agendamentoId")
+        REFERENCES "agendamentos"("id") ON DELETE RESTRICT ON UPDATE CASCADE
+    );
+    CREATE UNIQUE INDEX "atendimentos_agendamentoId_key" ON "atendimentos"("agendamentoId");
+    CREATE INDEX "atendimentos_concluidoEm_idx" ON "atendimentos"("concluidoEm");
+
+    CREATE TABLE "servicos" (
+      "id" SERIAL NOT NULL,
+      "nome" TEXT NOT NULL,
+      "descricao" TEXT,
+      "valor" DECIMAL(10,2),
+      "duracaoMin" INTEGER,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL,
+      CONSTRAINT "servicos_pkey" PRIMARY KEY ("id")
+    );
+    CREATE UNIQUE INDEX "servicos_nome_key" ON "servicos"("nome");
+---
+# Service INTERNO (usado pelas aplicações dentro do cluster)
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: mecanica
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+# Service EXTERNO (acesso de fora do cluster via IP-DO-NÓ:30432)
+# Para nuvem/MetalLB, troque "type: NodePort" por "type: LoadBalancer"
+# e remova a linha "nodePort".
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-external
+  namespace: mecanica
+spec:
+  type: NodePort
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+      nodePort: 30432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: mecanica
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: agendamentos
+            - name: POSTGRES_USER
+              value: mecanica_user
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: postgres-secret
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 10
+            failureThreshold: 30
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init-schema
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: init-schema
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi

@@ -1,0 +1,105 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Clientes {
+  id           Int            @id @default(autoincrement())
+  nome         String
+  email        String         @unique
+  telefone     String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  veiculos     Veiculos[]
+  agendamentos Agendamentos[]
+}
+
+model Usuarios {
+  id        Int      @id @default(autoincrement())
+  nome      String
+  email     String   @unique
+  senha     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("usuarios")
+}
+
+model Veiculos {
+  id           Int            @id @default(autoincrement())
+  clienteId    Int
+  placa        String         @unique
+  marca        String
+  modelo       String
+  ano          Int
+  cor          String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  cliente      Clientes       @relation(fields: [clienteId], references: [id])
+  agendamentos Agendamentos[]
+
+  @@index([clienteId])
+  @@map("veiculos")
+}
+
+model Agendamentos {
+  id          Int               @id @default(autoincrement())
+  clienteId   Int
+  veiculoId   Int
+  dataHora    DateTime
+  servico     String
+  status      StatusAgendamento @default(AGENDADO)
+  observacoes String?           @db.Text
+  valor       Decimal?          @db.Decimal(10, 2)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  cliente     Clientes          @relation(fields: [clienteId], references: [id])
+  veiculo     Veiculos          @relation(fields: [veiculoId], references: [id])
+  atendimento Atendimentos?
+
+  @@index([dataHora])
+  @@index([status, dataHora])
+  @@map("agendamentos")
+}
+
+model Atendimentos {
+  id            Int          @id @default(autoincrement())
+  agendamentoId Int          @unique
+  concluidoEm   DateTime     @default(now())
+  observacoes   String?      @db.Text
+  valor         Decimal?     @db.Decimal(10, 2)
+  agendamento   Agendamentos @relation(fields: [agendamentoId], references: [id])
+
+  @@index([concluidoEm])
+  @@map("atendimentos")
+}
+
+model Servicos {
+  id         Int      @id @default(autoincrement())
+  nome       String   @unique
+  descricao  String?  @db.Text
+  valor      Decimal? @db.Decimal(10, 2)
+  duracaoMin Int?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("servicos")
+}
+
+enum StatusAgendamento {
+  AGENDADO
+  CONFIRMADO
+  EM_ANDAMENTO
+  CONCLUIDO
+  CANCELADO
+
+  @@map("status_agendamento")
+}
